@@ -1,0 +1,58 @@
+# Environment variables (keep shareable templates)
+.env
+.env.*
+!.env.example
+!.env.*.example
+
+# Python environments, bytecode and package output
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# Python tooling and coverage
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.hypothesis/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+
+# Node.js, Vite and TypeScript
+node_modules/
+.npm/
+.vite/
+.vite-temp/
+*.tsbuildinfo
+.eslintcache
+
+# Frontend coverage and Playwright artifacts
+coverage/
+test-results/
+playwright-report/
+blob-report/
+**/playwright/.cache/
+
+# Logs and temporary editor files
+*.log
+*.tmp
+*.swp
+*.swo
+*~
+
+# Operating system metadata
+.DS_Store
+._*
+Thumbs.db
+Desktop.ini
+
+# Local collection data and UI references
+/.collection/
+/ui-reference/
+
+# Keep .github/, dependency lockfiles and shared editor settings versioned.

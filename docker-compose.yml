@@ -1,0 +1,218 @@
+name: careeragent
+
+x-research-runtime: &research-runtime
+  APP_ENV: ${APP_ENV:-development}
+  PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://127.0.0.1:5173}
+  WEB_BASE_PATH: ${WEB_BASE_PATH:-/}
+  DATABASE_URL: ${COMPOSE_DATABASE_URL:-postgresql+psycopg://careeragent:${POSTGRES_PASSWORD}@postgres:5432/careeragent}
+  REDIS_URL: redis://redis:6379/0
+  HEALTH_TIMEOUT_SECONDS: ${HEALTH_TIMEOUT_SECONDS:-2}
+  RESEARCH_RUNTIME_CHECK_ENABLED: ${RESEARCH_RUNTIME_CHECK_ENABLED:-false}
+  RESEARCH_MAX_RUNTIME_SECONDS: ${RESEARCH_MAX_RUNTIME_SECONDS:-180}
+  RESEARCH_DAILY_RUN_LIMIT: ${RESEARCH_DAILY_RUN_LIMIT:-10}
+  RESEARCH_LEASE_SECONDS: ${RESEARCH_LEASE_SECONDS:-20}
+  RESEARCH_MAX_ATTEMPTS: ${RESEARCH_MAX_ATTEMPTS:-3}
+  RESEARCH_MAX_SAMPLE: ${RESEARCH_MAX_SAMPLE:-20}
+  OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: ${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:-}
+
+services:
+  postgres:
+    image: pgvector/pgvector:0.8.7-pg16
+    environment:
+      POSTGRES_DB: careeragent
+      POSTGRES_USER: careeragent
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-15432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./infra/postgres/migrations/01-vector.sql:/docker-entrypoint-initdb.d/01-vector.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "careeragent", "-d", "careeragent"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-16379}:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  object-storage:
+    image: chrislusf/seaweedfs:4.55
+    command: ["mini", "-dir=/data"]
+    environment:
+      AWS_ACCESS_KEY_ID: ${OBJECT_STORAGE_ACCESS_KEY:?Set OBJECT_STORAGE_ACCESS_KEY in .env}
+      AWS_SECRET_ACCESS_KEY: ${OBJECT_STORAGE_SECRET_KEY:?Set OBJECT_STORAGE_SECRET_KEY in .env}
+      S3_BUCKET: ${OBJECT_STORAGE_BUCKET:-careeragent-private}
+    ports:
+      - "127.0.0.1:${OBJECT_STORAGE_PORT:-18333}:8333"
+    volumes:
+      - object-data:/data
+
+  migrate:
+    build: ./backend
+    command: ["sh", "-c", "alembic upgrade head && python -m app.research_runtime init-checkpoints"]
+    environment: *research-runtime
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  research-worker:
+    build: ./backend
+    command: ["python", "-m", "app.research_runtime", "worker"]
+    environment:
+      <<: *research-runtime
+      RESEARCH_WORKER_CONCURRENCY: ${RESEARCH_WORKER_CONCURRENCY:-4}
+      RESEARCH_CHECK_STEP_SECONDS: ${RESEARCH_CHECK_STEP_SECONDS:-1}
+      RESEARCH_MAX_MODEL_TOKENS: ${RESEARCH_MAX_MODEL_TOKENS:-24000}
+      RESEARCH_MAX_TOOL_CALLS: ${RESEARCH_MAX_TOOL_CALLS:-18}
+      RESEARCH_TASK_PARALLELISM: ${RESEARCH_TASK_PARALLELISM:-2}
+      RESEARCH_MAX_REPLANS: ${RESEARCH_MAX_REPLANS:-1}
+      RESEARCH_MAX_COST_USD: ${RESEARCH_MAX_COST_USD:-0.20}
+      RESEARCH_USER_DAILY_MODEL_TOKENS: ${RESEARCH_USER_DAILY_MODEL_TOKENS:-100000}
+      GLOBAL_DAILY_COST_LIMIT_USD: ${GLOBAL_DAILY_COST_LIMIT_USD:-5}
+      LLM_API_BASE_URL: ${LLM_API_BASE_URL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL_ID: ${LLM_MODEL_ID:-}
+      LLM_INPUT_USD_PER_MILLION: ${LLM_INPUT_USD_PER_MILLION:-}
+      LLM_OUTPUT_USD_PER_MILLION: ${LLM_OUTPUT_USD_PER_MILLION:-}
+      LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-12}
+      RESUME_MODEL_TIMEOUT_SECONDS: ${RESUME_MODEL_TIMEOUT_SECONDS:-30}
+      LLM_MAX_ATTEMPTS: ${LLM_MAX_ATTEMPTS:-2}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  scheduler:
+    build: ./backend
+    command: ["python", "-m", "app.research_runtime", "scheduler"]
+    environment:
+      <<: *research-runtime
+      RESEARCH_SCHEDULER_INTERVAL_SECONDS: ${RESEARCH_SCHEDULER_INTERVAL_SECONDS:-2}
+      JOB_FEED_FILE: ${JOB_FEED_FILE:-}
+      OBJECT_STORAGE_ENDPOINT: http://object-storage:8333
+      OBJECT_STORAGE_BUCKET: ${OBJECT_STORAGE_BUCKET:-careeragent-private}
+      OBJECT_STORAGE_REGION: ${OBJECT_STORAGE_REGION:-us-east-1}
+      OBJECT_STORAGE_ACCESS_KEY: ${OBJECT_STORAGE_ACCESS_KEY}
+      OBJECT_STORAGE_SECRET_KEY: ${OBJECT_STORAGE_SECRET_KEY}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_started
+    restart: unless-stopped
+
+  job-ingestion-worker:
+    build: ./backend
+    command: ["python", "-m", "app.research_runtime", "ingestion-worker"]
+    environment:
+      <<: *research-runtime
+      JOB_FEED_FILE: ${JOB_FEED_FILE:-}
+      OBJECT_STORAGE_ENDPOINT: http://object-storage:8333
+      OBJECT_STORAGE_BUCKET: ${OBJECT_STORAGE_BUCKET:-careeragent-private}
+      OBJECT_STORAGE_REGION: ${OBJECT_STORAGE_REGION:-us-east-1}
+      OBJECT_STORAGE_ACCESS_KEY: ${OBJECT_STORAGE_ACCESS_KEY}
+      OBJECT_STORAGE_SECRET_KEY: ${OBJECT_STORAGE_SECRET_KEY}
+    volumes:
+      - ${JOB_FEED_HOST_DIRECTORY:-./infra}:/careeragent-feeds:ro
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      object-storage:
+        condition: service_started
+    restart: unless-stopped
+
+  api:
+    build: ./backend
+    environment:
+      <<: *research-runtime
+      API_HOST: 0.0.0.0
+      API_PORT: "8000"
+      AUTH_SESSION_HOURS: ${AUTH_SESSION_HOURS:-168}
+      DEV_ADMIN_PASSWORD: ${DEV_ADMIN_PASSWORD:-}
+      REGISTRATION_PASSPHRASE_HASH: ${REGISTRATION_PASSPHRASE_HASH:-}
+      FORWARDED_ALLOW_IPS: ${COMPOSE_TRUSTED_PROXY_IPS:-127.0.0.1,172.30.224.2}
+      EMAIL_FROM: ${EMAIL_FROM:-noreply@example.test}
+      SMTP_HOST: ${COMPOSE_SMTP_HOST:-}
+      SMTP_PORT: ${COMPOSE_SMTP_PORT:-1025}
+      SMTP_SECURITY: ${SMTP_SECURITY:-none}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      OBJECT_STORAGE_ENDPOINT: http://object-storage:8333
+      OBJECT_STORAGE_BUCKET: ${OBJECT_STORAGE_BUCKET:-careeragent-private}
+      OBJECT_STORAGE_REGION: ${OBJECT_STORAGE_REGION:-us-east-1}
+      OBJECT_STORAGE_ACCESS_KEY: ${OBJECT_STORAGE_ACCESS_KEY}
+      OBJECT_STORAGE_SECRET_KEY: ${OBJECT_STORAGE_SECRET_KEY}
+      JOB_EMBEDDING_URL: ${JOB_EMBEDDING_URL:-}
+      JOB_EMBEDDING_MODEL: ${JOB_EMBEDDING_MODEL:-}
+      JOB_EMBEDDING_DIMENSION: ${JOB_EMBEDDING_DIMENSION:-1536}
+      JOB_EMBEDDING_API_KEY: ${JOB_EMBEDDING_API_KEY:-}
+      JOB_EMBEDDING_SEARCH_ENABLED: ${JOB_EMBEDDING_SEARCH_ENABLED:-false}
+      LEARNING_TUTOR_EXTERNAL_ENABLED: ${LEARNING_TUTOR_EXTERNAL_ENABLED:-false}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_API_BASE_URL: ${LLM_API_BASE_URL:-}
+      LLM_MODEL_ID: ${LLM_MODEL_ID:-}
+      LLM_INPUT_USD_PER_MILLION: ${LLM_INPUT_USD_PER_MILLION:-}
+      LLM_OUTPUT_USD_PER_MILLION: ${LLM_OUTPUT_USD_PER_MILLION:-}
+    networks: [default, web-proxy]
+    ports:
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      object-storage:
+        condition: service_started
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health/ready', timeout=10).close()"
+      interval: 5s
+      timeout: 12s
+      retries: 12
+
+  web:
+    build: ./frontend
+    networks:
+      web-proxy:
+        ipv4_address: ${COMPOSE_WEB_PROXY_IP:-172.30.224.2}
+    ports:
+      - "127.0.0.1:${WEB_PORT:-5173}:80"
+    depends_on:
+      api:
+        condition: service_started
+
+  mailpit:
+    image: axllent/mailpit:v1.34.0
+    profiles: ["mail-test"]
+    ports:
+      - "127.0.0.1:${MAILPIT_SMTP_PORT:-11025}:1025"
+      - "127.0.0.1:${MAILPIT_WEB_PORT:-18025}:8025"
+
+volumes:
+  postgres-data:
+  redis-data:
+  object-data:
+
+networks:
+  web-proxy:
+    ipam:
+      config:
+        - subnet: ${COMPOSE_PROXY_SUBNET:-172.30.224.0/28}

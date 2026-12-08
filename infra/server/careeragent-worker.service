@@ -1,0 +1,20 @@
+[Unit]
+Description=CareerAgent Research Worker
+After=network-online.target careeragent-api.service
+[Service]
+User=careeragent
+Group=careeragent
+WorkingDirectory=/opt/careeragent/current/backend
+EnvironmentFile=/etc/careeragent/app.env
+ExecStart=/opt/careeragent/venv/bin/python -m app.research_runtime worker
+Restart=on-failure
+RestartSec=5
+MemoryHigh=280M
+MemoryMax=360M
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/careeragent
+[Install]
+WantedBy=multi-user.target

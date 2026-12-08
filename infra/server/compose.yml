@@ -1,0 +1,36 @@
+name: careeragent-server
+services:
+  postgres:
+    image: pgvector/pgvector:0.8.7-pg17-trixie
+    environment:
+      POSTGRES_DB: careeragent
+      POSTGRES_USER: careeragent
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?required}
+    ports: ["127.0.0.1:15433:5432"]
+    volumes: ["/var/lib/careeragent/postgres:/var/lib/postgresql/data"]
+    mem_limit: 256m
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U careeragent -d careeragent"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "48mb", "--maxmemory-policy", "noeviction"]
+    ports: ["127.0.0.1:16381:6379"]
+    volumes: ["/var/lib/careeragent/redis:/data"]
+    mem_limit: 80m
+    restart: unless-stopped
+  objects:
+    image: chrislusf/seaweedfs:4.55
+    command: ["mini", "-dir=/data"]
+    environment:
+      AWS_ACCESS_KEY_ID: ${OBJECT_STORAGE_ACCESS_KEY:?required}
+      AWS_SECRET_ACCESS_KEY: ${OBJECT_STORAGE_SECRET_KEY:?required}
+      S3_BUCKET: careeragent-private
+      GOMEMLIMIT: 256MiB
+    ports: ["127.0.0.1:18335:8333"]
+    volumes: ["/var/lib/careeragent/objects:/data"]
+    mem_limit: 512m
+    restart: unless-stopped

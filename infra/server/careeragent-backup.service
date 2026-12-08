@@ -1,0 +1,6 @@
+[Unit]
+Description=CareerAgent paired database and object backup
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/careeragent/current/infra/server/backup.py
+UMask=0077

@@ -1,0 +1,19 @@
+[Unit]
+Description=CareerAgent Scheduler
+After=network-online.target careeragent-api.service
+[Service]
+User=careeragent
+Group=careeragent
+WorkingDirectory=/opt/careeragent/current/backend
+EnvironmentFile=/etc/careeragent/app.env
+ExecStart=/opt/careeragent/venv/bin/python -m app.research_runtime scheduler
+Restart=on-failure
+RestartSec=5
+MemoryMax=240M
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/careeragent
+[Install]
+WantedBy=multi-user.target

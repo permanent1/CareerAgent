@@ -1,0 +1,174 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  secret-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Scan repository and history
+        run: |
+          image=ghcr.io/gitleaks/gitleaks:v8.30.1
+          docker run --rm -v "$PWD:/repo:ro" "$image" dir /repo --redact --no-banner
+          docker run --rm -v "$PWD:/repo:ro" \
+            -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/repo \
+            "$image" git /repo --log-opts='--all -p -U0 --no-renames' --redact --no-banner
+
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_DB: careeragent_test
+          POSTGRES_USER: careeragent
+          POSTGRES_PASSWORD: phase02-ci-only
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U careeragent -d careeragent_test"
+          --health-interval 5s --health-timeout 3s --health-retries 12
+      redis:
+        image: redis:7.4-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 12
+    env:
+      DATABASE_URL: postgresql+psycopg://careeragent:phase02-ci-only@127.0.0.1:5432/careeragent_test
+      CAREERAGENT_TEST_DATABASE_URL: postgresql+psycopg://careeragent:phase02-ci-only@127.0.0.1:5432/careeragent_test
+      CAREERAGENT_TEST_REDIS_URL: redis://127.0.0.1:6379/14
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.10.9"
+      - run: uv python install 3.12
+      - run: uv sync --locked
+      - run: uv run --locked ruff check .
+      - run: uv run --locked ruff format --check .
+      - run: uv run --locked alembic upgrade head
+      - run: uv run --locked alembic check
+      - run: uv run --locked pytest
+
+  frontend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_DB: careeragent_test
+          POSTGRES_USER: careeragent
+          POSTGRES_PASSWORD: phase02-ci-only
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U careeragent -d careeragent_test"
+          --health-interval 5s --health-timeout 3s --health-retries 12
+      mailpit:
+        image: axllent/mailpit:v1.34.0
+        ports: ["11025:1025", "18025:8025"]
+    env:
+      DATABASE_URL: postgresql+psycopg://careeragent:phase02-ci-only@127.0.0.1:5432/careeragent_test
+      CAREERAGENT_TEST_DATABASE_URL: postgresql+psycopg://careeragent:phase02-ci-only@127.0.0.1:5432/careeragent_test
+      CAREERAGENT_TEST_MAILPIT_URL: http://127.0.0.1:18025
+      CAREERAGENT_TEST_SMTP_PORT: "11025"
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.10.9"
+      - run: uv python install 3.12
+      - run: uv sync --locked --project ../backend
+      - name: Configure isolated invitation for registration E2E
+        working-directory: backend
+        run: |
+          invitation_hash=$(uv run python -c "from pwdlib import PasswordHash; print(PasswordHash.recommended().hash('synthetic-browser-invitation'))")
+          printf 'CAREERAGENT_TEST_REGISTRATION_HASH=%s\n' "$invitation_hash" >> "$GITHUB_ENV"
+      - run: uv run --locked alembic upgrade head
+        working-directory: backend
+      - run: npm ci
+      - run: npm run api:check
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
+
+  compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose --env-file .env.example --profile mail-test config --quiet
+      - run: docker compose --env-file .env.example --profile mail-test up -d --build --wait --wait-timeout 150
+      - name: Verify deployment and pgvector
+        run: |
+          curl --fail --silent --show-error http://127.0.0.1:8000/health/live
+          curl --fail --silent --show-error http://127.0.0.1:5173/health/ready
+          curl --fail --silent --show-error http://127.0.0.1:5173/api/v1/status
+          curl --fail --silent --show-error --retry 6 --retry-connrefused http://127.0.0.1:18025/api/v1/messages
+          curl --fail --silent --show-error http://127.0.0.1:5173/research | grep -q '<div id="app">'
+          docker compose --env-file .env.example exec -T postgres \
+            psql -U careeragent -d careeragent -tAc "SELECT extname FROM pg_extension WHERE extname = 'vector'" \
+            | grep -qx vector
+          docker compose --env-file .env.example exec -T api alembic check
+          docker compose --env-file .env.example exec -T api python -m app.release_check
+          docker compose --env-file .env.example exec -T postgres \
+            psql -U careeragent -d careeragent -tAc "SELECT to_regclass('careeragent_checkpoints.checkpoints') IS NOT NULL" \
+            | grep -qx t
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.10.9"
+      - name: Run release smoke against isolated Compose dependencies
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql+psycopg://careeragent:replace_with_local_db_password@127.0.0.1:15432/careeragent_release_test
+          CAREERAGENT_TEST_DATABASE_URL: postgresql+psycopg://careeragent:replace_with_local_db_password@127.0.0.1:15432/careeragent_release_test
+          CAREERAGENT_TEST_REDIS_URL: redis://127.0.0.1:16379/13
+          CAREERAGENT_RELEASE_SMOKE: "true"
+          OBJECT_STORAGE_ENDPOINT: http://127.0.0.1:18333
+          OBJECT_STORAGE_ACCESS_KEY: replace_with_local_s3_key
+          OBJECT_STORAGE_SECRET_KEY: replace_with_local_s3_secret
+        run: |
+          docker compose -f ../docker-compose.yml --env-file ../.env.example exec -T postgres createdb -U careeragent careeragent_release_test
+          uv sync --locked
+          uv run --locked alembic upgrade head
+          uv run --locked pytest -q tests/test_release_smoke.py
+      - name: Restore PostgreSQL into a separate database
+        run: |
+          docker compose --env-file .env.example exec -T postgres pg_dump -U careeragent -Fc -f /tmp/release-smoke.dump careeragent
+          docker compose --env-file .env.example exec -T postgres createdb -U careeragent careeragent_restore_test
+          docker compose --env-file .env.example exec -T postgres pg_restore -U careeragent --exit-on-error -d careeragent_restore_test /tmp/release-smoke.dump
+          docker compose --env-file .env.example exec -T postgres psql -U careeragent -d careeragent_restore_test -tAc \
+            "SELECT (SELECT count(*) FROM skills) > 0 AND to_regclass('careeragent_checkpoints.checkpoints') IS NOT NULL" | grep -qx t
+      - name: Verify readiness drops when Redis stops
+        run: |
+          docker compose --env-file .env.example stop redis
+          curl --fail --silent --show-error http://127.0.0.1:8000/health/live
+          status=$(curl --silent --show-error --write-out '%{http_code}' --output readiness.json http://127.0.0.1:8000/health/ready)
+          test "$status" = "503"
+          python -c 'import json; assert json.load(open("readiness.json"))["error"]["details"]["checks"]["redis"] == "unavailable"'
+          docker compose --env-file .env.example up -d --wait redis
+          curl --fail --silent --show-error --retry 6 --retry-connrefused http://127.0.0.1:5173/health/ready
+      - if: failure()
+        run: docker compose --env-file .env.example --profile mail-test logs
+      - if: always()
+        run: docker compose --env-file .env.example --profile mail-test down -v
