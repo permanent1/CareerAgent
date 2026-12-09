@@ -1,5 +1,13 @@
 # 阶段 10 验收记录
 
+## Compose 代理网络地址冲突修复（2026-12-09）
+
+覆盖 FR-18、AT-18。GitHub Actions 运行 `48108034392` 的前后端及密钥扫描通过，Compose 在 Web 容器启动时报 `Address already in use`：先启动的 API 自动地址池包含 Web 固定地址 `172.30.224.2`。
+
+为 `web-proxy` 增加独立动态地址池 `172.30.224.8/29`，通过 `COMPOSE_PROXY_IP_RANGE` 配置；固定 Web 地址和可信代理配置保持一致。CI 在容器启动前检查实际渲染配置，拒绝未隔离或越界的地址分配。无业务接口、数据库迁移或运行依赖变更。已有环境修改网络配置后需重新创建 Compose 网络，操作前按部署文档备份，保留数据卷。
+
+本地验证：网络回归测试 5 项通过，API 与部署路径测试 14 项通过，Ruff 检查及格式检查通过，Compose 默认值与 `.env.example` 网络参数和工作流 YAML 校验通过。当前本机没有 Docker，完整容器启动、发布烟测及备份恢复由推送后的 GitHub Actions 验证。
+
 ## 求职决策与准备报告 v2（2026-12-05，最新）
 
 覆盖FR-08/09、AT-08/09/15/16。最终发布 `profile-resume-20261205T065017Z`（北京时间14:50），直接上一版 `profile-resume-20261205T063815Z`，本轮发布前版本为 `profile-resume-20261204T101232Z`。没有数据库迁移或新增依赖，沿用 `0012_profile_resume`。增加可选配置 `RESEARCH_SYNTHESIS_TIMEOUT_SECONDS`，默认45秒；服务器私有模型配置保持。

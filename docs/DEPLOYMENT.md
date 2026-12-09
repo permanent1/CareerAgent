@@ -8,7 +8,7 @@
 2. 联调环境设置 `APP_ENV=staging`。配置 HTTPS 域名为 `PUBLIC_BASE_URL`，将 HTTPS 入口反向代理到 Web 回环端口，保留原始 Host、转发 HTTPS 协议，并关闭研究 SSE 路由的代理缓冲。保持数据库、Redis、对象存储和 API 的宿主端口绑定回环。删除联调环境的 `DEV_ADMIN_PASSWORD`，关闭 `RESEARCH_RUNTIME_CHECK_ENABLED`，通过运维流程为已验证的账户授予管理员角色。
 3. 使用 `REGISTRATION_PASSPHRASE_HASH` 注入注册口令的 Argon2id 摘要，验证口令后完成用户名与密码注册；未配置时关闭新注册。在 Compose 的 `.env` 中用单引号包围摘要以保留 `$` 字符。旧邮箱找回密码另需设置 `COMPOSE_SMTP_HOST`、`COMPOSE_SMTP_PORT`、`SMTP_SECURITY`、认证和发信地址，并在隔离收件箱验收。启用模型前配置可信端点、模型标识、输入输出单价和每用户及全局预算，先验证低额度请求与超时回退。向量服务仅接收许可范围内的岗位文本。
 
-注册口令按真实客户端限频。Compose 的 Web 与 API 使用专用 `web-proxy` 网络，默认子网 `172.30.224.0/28`、Web 代理地址 `172.30.224.2`，Uvicorn 仅信任该代理与回环地址。若与宿主网络冲突，同步修改 `COMPOSE_PROXY_SUBNET`、`COMPOSE_WEB_PROXY_IP`、`COMPOSE_TRUSTED_PROXY_IPS`，不要用 `*` 信任公网请求。若宿主还有一层反代，须核对实际网络路径，将这层代理的确切地址加入可信链，并正确转发 X-Forwarded-For；不可信客户端不能通过伪造此头改变限频身份。Vite 开发代理也转发真实客户端地址，以支持局域网多设备。
+注册口令按真实客户端限频。Compose 的 Web 与 API 使用专用 `web-proxy` 网络，默认子网 `172.30.224.0/28`、Web 代理地址 `172.30.224.2`，自动分配地址范围为 `172.30.224.8/29`。固定代理地址必须在子网内且在自动分配范围外，避免 API 先启动占用 Web 地址而导致 `Address already in use`。Uvicorn 仅信任该代理与回环地址。若与宿主网络冲突，同步修改 `COMPOSE_PROXY_SUBNET`、`COMPOSE_PROXY_IP_RANGE`、`COMPOSE_WEB_PROXY_IP`、`COMPOSE_TRUSTED_PROXY_IPS`，不要用 `*` 信任公网请求。若宿主还有一层反代，须核对实际网络路径，将这层代理的确切地址加入可信链，并正确转发 X-Forwarded-For；不可信客户端不能通过伪造此头改变限频身份。Vite 开发代理也转发真实客户端地址，以支持局域网多设备。
 4. 为招聘来源保存许可和来源登记，复核 JD 存储、展示、嵌入的授权范围。先手动导入验证同一岗位新增和增量，再设置定时授权 Feed。只有入口目录时，`verified_open_jobs` 可以为零。
 5. 确认告警、加密备份、文件保留周期和隐私说明。邀请测试时使用独立身份和数据，反馈收集通过站内入口。
 

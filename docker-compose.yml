@@ -216,3 +216,5 @@ networks:
     ipam:
       config:
         - subnet: ${COMPOSE_PROXY_SUBNET:-172.30.224.0/28}
+          # Keep automatic API addresses separate from the static web proxy address.
+          ip_range: ${COMPOSE_PROXY_IP_RANGE:-172.30.224.8/29}
