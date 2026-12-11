@@ -3,7 +3,7 @@ import type { components } from '../../src/api/schema'
 
 type Schemas = components['schemas']
 const platform: Schemas['JobDetail'] = {
-  recommendation: { score: 78, available_weight: 80, version: 'recommendation-v1', dimensions: [
+  recommendation: { score: 78, available_weight: 80, version: 'recommendation-v1', mode: 'quality', collaborative_available: false, dimensions: [
     { key: 'company', label: '公司与来源可信度', weight: 25, score: 70, explanation: '基于已披露来源，不是企业声誉评级。' },
     { key: 'salary', label: '薪资水平', weight: 20, score: null, explanation: '薪资未披露，不计分。' },
     { key: 'resume', label: '简历技能关联', weight: 40, score: 80, explanation: '仅使用授权技能证据。' },

@@ -6,7 +6,7 @@ test('resume fields are editable before the reviewed draft updates the profile',
   const resumeId = '2dfb3d19-2b03-4397-a37c-109b8f46b85a'
   const envelope = <T>(data: T) => ({ data, meta: { request_id: 'resume-test' } })
   let profile: components['schemas']['ProfileDocument'] = {
-    skills_in_matching: true, personalized_matching: true, allow_external_resume_processing: false,
+    skills_in_matching: true, personalized_matching: true, collaborative_recommendations: false, allow_external_resume_processing: false,
     profile_version: 1, school: '手工填写的学校', education_level: 'bachelor',
   }
   let resume: components['schemas']['ResumeDetail'] = {
@@ -64,7 +64,7 @@ test('all three job preferences support multiple selections and persist after re
   const envelope = <T>(data: T) => ({ data, meta: { request_id: 'preferences-test' } })
   let profile: components['schemas']['ProfileDocument'] = {
     profile_version: 1, preferred_locations: [], target_categories: [], target_recruitment_types: [],
-    skills_in_matching: true, personalized_matching: true, allow_external_resume_processing: false,
+    skills_in_matching: true, personalized_matching: true, collaborative_recommendations: false, allow_external_resume_processing: false,
   }
   await page.route('**/api/v1/me', route => route.fulfill({ json: envelope({
     id: 'ed2298b9-42ef-4c28-b8c4-e3ce898ccd23', username: '测试用户', role: 'user', csrf_token: 'preferences-csrf',
@@ -75,6 +75,7 @@ test('all three job preferences support multiple selections and persist after re
       expect(input.preferred_locations).toEqual(['北京', '杭州'])
       expect(input.target_categories).toEqual(['software_engineering', 'data'])
       expect(input.target_recruitment_types).toEqual(['internship', 'campus'])
+      expect(input.collaborative_recommendations).toBe(true)
       profile = { ...input, profile_version: profile.profile_version + 1 }
     }
     return route.fulfill({ json: envelope(profile) })
@@ -82,12 +83,16 @@ test('all three job preferences support multiple selections and persist after re
   await page.route('**/api/v1/profile/skills', route => route.fulfill({ json: envelope({ items: [] }) }))
   await page.route('**/api/v1/resumes', route => route.fulfill({ json: envelope({ items: [] }) }))
   await page.goto('/settings')
+  const collaborative = page.getByRole('checkbox', { name: '允许共享岗位的收藏与投递交互参与协同推荐' })
+  await expect(collaborative).not.toBeChecked()
+  await collaborative.check()
   for (const label of ['北京', '杭州', '软件开发', '数据 / 算法', '实习', '校招']) {
     await page.getByRole('checkbox', { name: label, exact: true }).check()
   }
   await page.getByRole('button', { name: '保存档案', exact: true }).click()
   await expect(page.getByText('档案已保存。', { exact: true })).toBeVisible()
   await page.reload()
+  await expect(collaborative).toBeChecked()
   for (const label of ['北京', '杭州', '软件开发', '数据 / 算法', '实习', '校招']) {
     await expect(page.getByRole('checkbox', { name: label, exact: true })).toBeChecked()
   }

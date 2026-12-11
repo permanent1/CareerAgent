@@ -1,5 +1,7 @@
 # CareerAgent · 系统架构设计文档
 
+2026-12-11 增强：自主团队、MCP 与 ItemCF 以[批准设计](superpowers/specs/2026-12-11-autonomous-agents-mcp-recommendation-design.md)为本次变更规范。原固定 DAG 作为未授权/模型不可用时的本地执行路径保留。自主模式采用 Supervisor 动态委派、各角色独立模型工具循环、同伴消息及有界轮次，运行状态和工具结果仍经过可信领域服务和持久任务日志。MCP Web Server 独立进程，仅提供公开网页 Search/Fetch，不拥有用户数据库权限。推荐按权限过滤后、分页前完成；协同数据仅取活跃且明确授权用户的公开/成员共享岗位交互。部署参见 DEPLOYMENT 的本次增强说明。
+
 2026-12-05 研究报告补充（FR-08/09）：Synthesis 在本地可信领域服务中构建逐岗位决策、资格对照、技能证据缺口和准备行动；新增可选结构化模型分析回答本次问题与岗位取舍，模型不能修改本地资格结论或执行投递。`research_decision.py` 与版本化 `research_synthesis.py` 分离领域判断和模型文字。外发上下文只含用户本次问题及最小岗位证据，不含档案、匹配条件或简历证明。超时、预算、结构及引用错误降级为本地报告。无新增运行依赖或数据库迁移，详见 [报告设计](RESEARCH_REPORT_DESIGN.md)。
 
 > **Architecture Design Document（ADD）**  

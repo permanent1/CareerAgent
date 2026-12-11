@@ -1,7 +1,7 @@
 import asyncio
 import json
 from collections.abc import Awaitable, Callable
-from typing import Any, TypedDict
+from typing import Any, NotRequired, TypedDict
 from uuid import UUID
 
 from langchain_core.runnables import RunnableConfig
@@ -14,7 +14,8 @@ from sqlalchemy.orm import Session
 from app.agent_engine import research_tools as tools
 from app.agent_engine.research_plan import PLAN_SYSTEM, ResearchPlan, local_plan, validate_plan
 from app.agent_engine.research_synthesis import SYNTHESIS_SYSTEM
-from app.api.research_contracts import ReportBody, ResearchNarrative
+from app.agent_engine.research_team import BUDGET_ERRORS, ResearchTeam, TeamResult, team_enabled
+from app.api.research_contracts import ReportBody, ResearchFinding, ResearchNarrative, SnapshotRef
 from app.core.config import Settings
 from app.core.telemetry import tracer
 from app.domain.research import ModelFailure, ResearchFailure, ResearchStage
@@ -31,6 +32,7 @@ class State(TypedDict):
     round: int
     followup: bool
     ready: bool
+    team_done: NotRequired[bool]
 
 
 class Planned(BaseModel):
@@ -113,6 +115,8 @@ class ResearchFlow:
         async def choose() -> Planned:
             configured = bool(self.settings.llm_api_base_url and self.settings.llm_model_id)
             note = None
+            if team_enabled(self.request, self.settings):
+                return Planned(plan=local_plan(self.request.include_profile))
             if self.request.allow_external_model and configured:
                 try:
                     plan = await self.gateway.structured_output(
@@ -160,51 +164,76 @@ class ResearchFlow:
         )
         return {}
 
+    async def check_team_sources(self, refs: list[SnapshotRef]) -> None:
+        if not refs:
+            return
+
+        def verify(db: Session) -> None:
+            with db.begin():
+                if len(
+                    materials.permitted_snapshots(db, self.context.owner, self.request.scope, refs)
+                ) != len(refs):
+                    raise ResearchFailure("RESEARCH_SOURCE_UNAVAILABLE")
+
+        await self.db(verify)
+
+    async def domain_result(self, kind: str, index: int, scope: materials.SearchScope) -> BaseModel:
+        # Canonical tasks are shared by model-selected tools, local completion and graph recovery.
+        if kind == "discovery":
+            return await self.journal(
+                f"discovery_{index}",
+                "discovery",
+                tools.PinnedJobs,
+                lambda: self.invoke(
+                    "job_search", ["job_search"], tools.SearchArguments(scope=scope, index=index)
+                ),
+                "按授权范围检索岗位并锁定快照。",
+                lambda data: ("已保存本轮岗位快照索引。", len(data.refs)),
+            )
+        pinned = await self.load(f"discovery_{index}", tools.PinnedJobs)
+        if kind == "matching":
+            return await self.journal(
+                f"matching_{index}",
+                "analysis",
+                tools.MatchOutput,
+                lambda: self.invoke("match_jobs", ["match_jobs"], pinned),
+                "对照已授权档案与岗位要求。",
+                lambda data: ("已汇总个人资格与技能差距。", len(data.matches)),
+            )
+        if kind != "analysis":
+            raise ResearchFailure("RESEARCH_TOOL_DENIED")
+        return await self.journal(
+            f"analysis_{index}",
+            "analysis",
+            materials.EvidenceAnalysis,
+            lambda: self.invoke("job_evidence_stats", ["job_evidence_stats"], pinned),
+            "提取原文证据并统计技能提及。",
+            lambda data: ("已整理技能和岗位条件证据。", len(data.evidence)),
+        )
+
     async def orchestrate(self, state: State) -> dict:
         round_id = state["round"]
         scope = await self.load("context", materials.SearchScope)
+        team_done = state.get("team_done", False)
+        if round_id == 0 and team_enabled(self.request, self.settings):
+            outcome = await self.journal(
+                "team",
+                "analysis",
+                TeamResult,
+                lambda: ResearchTeam(self, scope).run(),
+                "开始自主团队研究。",
+                lambda result: ("已保存团队协作与证据引用。", len(result.collaboration.messages)),
+            )
+            team_done = True
+            if outcome.collaboration.mode == "autonomous":
+                return {"followup": False, "team_done": True, "round": outcome.sample_index}
         plan = (await self.load("planner", Planned)).plan
         validate_plan(plan, self.request.include_profile, 3)
         pending = list(plan.tasks)
         completed: dict[str, BaseModel] = {}
-        discovery_id = next(task.task_id for task in pending if task.kind == "discovery")
 
         async def run_task(task) -> tuple[str, BaseModel]:
-            task_id = f"{task.kind}_{round_id}"
-            if task.kind == "discovery":
-                result = await self.journal(
-                    task_id,
-                    "discovery",
-                    tools.PinnedJobs,
-                    lambda: self.invoke(
-                        "job_search",
-                        task.tool_allowlist,
-                        tools.SearchArguments(scope=scope, index=round_id),
-                    ),
-                    "按授权范围检索岗位并锁定快照。",
-                    lambda data: ("已保存本轮岗位快照索引。", len(data.refs)),
-                )
-            else:
-                target = tools.PinnedJobs.model_validate(completed[discovery_id].model_dump())
-                if task.kind == "matching":
-                    result = await self.journal(
-                        task_id,
-                        "analysis",
-                        tools.MatchOutput,
-                        lambda: self.invoke("match_jobs", task.tool_allowlist, target),
-                        "对照已授权档案与岗位要求。",
-                        lambda data: ("已汇总个人资格与技能差距。", len(data.matches)),
-                    )
-                else:
-                    result = await self.journal(
-                        task_id,
-                        "analysis",
-                        materials.EvidenceAnalysis,
-                        lambda: self.invoke("job_evidence_stats", task.tool_allowlist, target),
-                        "提取原文证据并统计技能提及。",
-                        lambda data: ("已整理技能和岗位条件证据。", len(data.evidence)),
-                    )
-            return task.task_id, result
+            return task.task_id, await self.domain_result(task.kind, round_id, scope)
 
         while pending:
             ready = [task for task in pending if set(task.depends_on) <= completed.keys()]
@@ -220,7 +249,7 @@ class ResearchFlow:
                 name, content = result
                 completed[name] = content
             pending = [task for task in pending if task.task_id not in completed]
-        return {"followup": False}
+        return {"followup": False, "team_done": team_done}
 
     async def invoke(self, name: str, allowed: list[str], data: BaseModel) -> Any:
         return await tools.invoke(name, allowed, data, self.context, self.settings, self.db)
@@ -300,6 +329,16 @@ class ResearchFlow:
         )
         observed = await self.db(research.task_result, self.claim, f"observer_{index}")
 
+        team = await self.load("team", TeamResult) if state.get("team_done") else TeamResult()
+        if not state.get("team_done") and self.request.allow_agent_reasoning:
+            team.collaboration.limitations.append(
+                "自主研究需要同时授权外部模型并配置模型服务，本次使用本地研究。"
+            )
+        if not state.get("team_done") and self.request.allow_web_access:
+            team.collaboration.limitations.append(
+                "在线工具需要自主团队运行，本次研究未调用在线工具。"
+            )
+
         def assemble(db: Session) -> ReportBody:
             with db.begin():
                 limits = ["统计反映本次 JD 样本中的技术提及。"] + observed["warnings"]
@@ -322,7 +361,30 @@ class ResearchFlow:
                     matches=match.matches,
                     limitations=limits,
                     profile_version=match.profile_version,
+                    agent_collaboration=team.collaboration,
+                    web_sources=team.web_sources,
                 )
+                # Follow-up discovery may select another set of pinned snapshots. Retain
+                # only references that are still present in the published evidence set.
+                jd_ids = {str(row.id) for row in result.evidence}
+                allowed = jd_ids | {source.id for source in result.web_sources}
+                result.agent_collaboration.messages = [
+                    m for m in result.agent_collaboration.messages if set(m.evidence_ids) <= allowed
+                ]
+                for n, msg in enumerate(result.agent_collaboration.messages):
+                    if (
+                        msg.recipient == "supervisor"
+                        and msg.evidence_ids
+                        and set(msg.evidence_ids) <= jd_ids
+                    ):
+                        result.findings.append(
+                            ResearchFinding(
+                                key=f"team-{n}",
+                                kind="derived_inference",
+                                text=msg.summary,
+                                evidence_ids=list(dict.fromkeys(UUID(i) for i in msg.evidence_ids)),
+                            )
+                        )
                 pinned = materials.permitted_snapshots(
                     db, self.context.owner, self.request.scope, refs
                 )
@@ -368,7 +430,9 @@ class ResearchFlow:
                         validate_narrative(result, narrative, allowed)
                         result.decision.narrative = narrative
                         result.decision.synthesis_mode = "model"
-                    except (ModelFailure, ResearchFailure):
+                    except ModelFailure as exc:
+                        if exc.code in BUDGET_ERRORS:
+                            raise
                         result.decision.synthesis_mode = "fallback"
                         result.limitations.append(
                             "AI综合分析暂不可用或未通过引用校验，已保留基于岗位证据与档案规则生成的决策清单。"
@@ -432,7 +496,8 @@ async def execute(
     report = await flow.load("report", ReportBody)
     model_id = (
         settings.llm_model_id
-        if report.decision and report.decision.synthesis_mode == "model"
+        if report.agent_collaboration.mode == "autonomous"
+        or (report.decision and report.decision.synthesis_mode == "model")
         else (await flow.load("planner", Planned)).model_id
     )
     return report, model_id

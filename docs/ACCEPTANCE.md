@@ -1,5 +1,44 @@
 # 阶段 10 验收记录
 
+## 自主多 Agent、MCP 与 ItemCF 推荐（2026-12-11）
+
+覆盖 FR-05/07/08/09/18/23，关联 AT-05/07/08/09/15/16；依据[批准设计](superpowers/specs/2026-12-11-autonomous-agents-mcp-recommendation-design.md)及[实施计划](superpowers/plans/2026-12-11-autonomous-agents-mcp-recommendation.md)。实现完成后按用户追加授权在本地运行，并提交、推送到功能分支 `feat/autonomous-mcp-itemcf`；不包含合并主分支或服务器部署。
+
+实现与验收范围：
+
+- LangGraph `career-research-v3` 接入 Supervisor 动态委派和四类专业 Agent 的独立原生工具循环；支持有来源的同伴消息、受控关键词变体补查、预算/取消/持久恢复。切换样本清除旧分析完成状态，旧引用不能使新样本提前结束。最终综合仅使用实际发送证据支持的团队结论。个人匹配在本地执行，模型只收到完成状态；旧规划授权不升级为岗位证据外发。保留 v1/v2 任务和本地报告兼容。
+- 官方 `mcp==1.30.0` SDK 实现 Streamable HTTP Client/Server，提供 Brave Web Search 与 Web Fetch。协议联调覆盖真实本地握手、工具发现、Bearer 认证、响应/Schema/大小/超时错误；受控 HTTPS 下载保留 DNS 固定、逐跳重定向及私网拦截。在线来源有获取时间、内容哈希和持久引用，哈希不一致拒绝。没有使用真实 Search Key 或外部模型完成生产联调。
+- ItemCF 使用明确授权用户的共享岗位收藏/投递反馈，余弦相似度、至少 3 位其他授权用户共现、180 天窗口、每用户 100 项和 Top-20 邻居；SQL 在权限/筛选后、分页前按内容/协同/质量混合得分排序，列表和详情显示同源分数。缺失维度回退，硬条件冲突保留独立优先级，显式日期排序不被覆盖。薪资参考集通过窗口计算避免逐候选重复全表扫描。提供时间留出 Recall@K/NDCG@K 只读评估入口，数据不足返回不可评估。
+- `0013_collab_recs` 增加默认关闭的协同授权及交互索引；隔离 Schema 测试验证已有用户默认 false、升级、索引与回滚保留数据。Profile、Job、Research DTO/OpenAPI 与 Vue 页面同步更新，新增自主/联网授权、协作/来源展示和协同授权保存。窄屏引用换行、外部文本转义经过浏览器测试。
+
+已运行的最终验证：
+
+| 验证 | 结果与边界 |
+|---|---|
+| `uv run --locked ruff check app tests`、修改文件格式检查、`git diff --check` | 通过 |
+| `uv run --locked pytest -q`（无外部测试数据库） | 178 通过、100 跳过；跳过项需数据库/Redis等条件 |
+| 完整迁移链创建的新隔离 PostgreSQL + pgvector 0.8.6 + Redis DB14，`pytest -q` | 提交前补验 275 通过、3 跳过、0 失败；此前受向量环境限制的 7 项已通过。3 项为未启用发布烟测；arq 上游出现 3 条弃用警告 |
+| 研究/推荐/MCP/配置/迁移与审计的定向集成回归 | 80 通过；另有研究综合与自主团队回归 34 通过，测试集合有重叠，不相加作为总数 |
+| `npm run api:check`、`npm run typecheck`、`npm run lint` | 通过 |
+| `npm test` | 7 个文件、24 项通过 |
+| `npm run build` | 通过 |
+| `npx playwright test --reporter=line` | 33 通过、4 跳过；独立授权、协同授权保存、旧报告兼容、窄屏协作/来源和文本转义通过 |
+| `alembic upgrade head`、`alembic check`、0013 隔离迁移测试 | 完整空库迁移、漂移检查、0013 升级/回滚均通过；单一 head `0013_collab_recs`，本地开发库已升级，服务器未执行迁移 |
+| Compose 网络回归 | 5 项通过；本机无 Docker，未运行完整 Compose 启动 |
+| 提交前 Gitleaks v8.30.1 暂存快照扫描 | 通过，未发现密钥；`.env`、数据库、备份和本地运行目录未暂存 |
+
+初轮隔离 PostgreSQL 由 ORM 元数据准备，当时缺少实际 pgvector，产生 7 项 `job_embeddings` 表不存在的失败。随后在项目独立的本地 PostgreSQL 16.15 安装真实 pgvector 0.8.6，并使用全新测试数据库执行完整迁移链及全套测试；以下 7 项现均已通过，保留名称以追踪此前限制：
+
+- `test_catalogue_cleanup.py::test_purge_physically_removes_unused_jobs_and_preserves_application_notes`
+- `test_catalogue_cleanup.py::test_purge_preserves_json_only_learning_citations`
+- `test_catalogue_cleanup.py::test_purge_preserves_report_and_only_its_referenced_evidence`
+- `test_catalogue_cleanup.py::test_reused_raw_object_is_marked_once_when_an_older_snapshot_is_removed`
+- `test_job_retrieval.py::test_hybrid_respects_current_snapshot_model_dimension_and_public_scope`
+- `test_job_retrieval.py::test_semantic_failure_preserves_keyword_page[provider]`
+- `test_job_retrieval.py::test_public_index_is_idempotent_per_current_snapshot`
+
+本地运行恢复了项目现有的 2026-12-01 数据库备份，健康检查、管理员登录、档案/岗位读取、推荐版本及 MCP 握手通过；Web Search 尚未配置 Key。实际外部模型 Function Calling、真实 Brave Search、完整 Compose 与服务器发布仍需在相应环境验证。运行与回滚配置见 [DEPLOYMENT](DEPLOYMENT.md)。提交描述：`feat(agent): 实现自主协作、MCP检索与混合岗位推荐`。
+
 ## Compose 代理网络地址冲突修复（2026-12-09）
 
 覆盖 FR-18、AT-18。GitHub Actions 运行 `48108034392` 的前后端及密钥扫描通过，Compose 在 Web 容器启动时报 `Address already in use`：先启动的 API 自动地址池包含 Web 固定地址 `172.30.224.2`。

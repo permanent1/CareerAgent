@@ -55,6 +55,112 @@ def deliver(settings, factory, run_id):
     run_async(execute())
 
 
+def test_autonomous_team_publishes_grounded_messages_with_real_domain_tools(workflow, monkeypatch):
+    import json
+    from decimal import Decimal
+
+    from app.integrations import llm_gateway
+
+    settings, factory, client, headers, other, _, _ = workflow
+    settings.llm_api_base_url = "https://model.example.test/v1"
+    settings.llm_model_id = "test-tool-model"
+    settings.llm_input_usd_per_million = Decimal("0")
+    settings.llm_output_usd_per_million = Decimal("0")
+    settings.research_max_model_tokens = 200_000
+    job = create_job(client, headers, "自主研究测试")
+    count = 0
+
+    async def provider(_settings, _http, body, **_kwargs):
+        nonlocal count
+        count += 1
+        payload = json.loads(body)
+        if "tools" not in payload:
+            ctx = json.loads(payload["messages"][-1]["content"])
+            completed = set(ctx["completed"])
+            roles = (
+                ["discovery"]
+                if "discovery" not in completed
+                else ["analysis", "matching"]
+                if "analysis" not in completed
+                else ["observer"]
+            )
+            message = {
+                "content": json.dumps(
+                    {"assignments": [{"role": role, "goal": "核对岗位原文证据"} for role in roles]}
+                )
+            }
+        else:
+            messages = payload["messages"]
+            tool_names = {spec["function"]["name"] for spec in payload["tools"]}
+            role_tool = next(
+                name
+                for name in ("job_search", "job_evidence_stats", "match_jobs", "verify_sources")
+                if name in tool_names
+            )
+            results = [m for m in messages if m["role"] == "tool"]
+            args = {}
+            if not results:
+                name = role_tool
+            elif role_tool == "verify_sources" and len(results) == 1:
+                context = json.loads(messages[1]["content"])
+                name = "send_message"
+                args = {
+                    "recipient": "supervisor",
+                    "summary": "岗位原文要求 Python 服务开发。",
+                    "evidence_ids": [context["evidence"][0]["id"]],
+                }
+            else:
+                name = "finish_task"
+            message = {
+                "content": None,
+                "tool_calls": [
+                    {
+                        "id": f"call_{count}",
+                        "type": "function",
+                        "function": {"name": name, "arguments": json.dumps(args)},
+                    }
+                ],
+            }
+        return (
+            200,
+            f"request_{count}",
+            json.dumps(
+                {
+                    "usage": {"prompt_tokens": 20, "completion_tokens": 20},
+                    "choices": [{"message": message}],
+                }
+            ).encode(),
+        )
+
+    monkeypatch.setattr(llm_gateway, "read_chat_response", provider)
+    response = client.post(
+        RUNS,
+        headers={**headers, "Idempotency-Key": uuid4().hex},
+        json={
+            "question": "研究岗位原文与技能证据",
+            "job_ids": [job["id"]],
+            "include_profile": True,
+            "allow_external_model": True,
+            "allow_agent_reasoning": True,
+        },
+    )
+    assert response.status_code == 202, response.text
+    accepted = response.json()["data"]
+    deliver(settings, factory, accepted["run_id"])
+    assert state(client, accepted["run_id"])["status"] == "succeeded", state(
+        client, accepted["run_id"]
+    )
+    report = client.get(accepted["status_url"] + "/report").json()["data"]
+    assert report["agent_collaboration"]["mode"] == "autonomous"
+    assert report["agent_collaboration"]["rounds"] == 3
+    assert report["model_id"] == "test-tool-model"
+    known = {row["id"] for row in report["evidence"]}
+    messages = report["agent_collaboration"]["messages"]
+    assert messages and all(set(m["evidence_ids"]) <= known for m in messages)
+    assert any(row["key"].startswith("team-") for row in report["findings"])
+    assert other.get(accepted["status_url"] + "/report").status_code == 404
+
+
 def test_plan_validates_cycles_scope_and_tool_allowlist():
     plan = local_plan(True)
     validate_plan(plan, True, 3)

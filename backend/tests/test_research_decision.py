@@ -196,6 +196,32 @@ def test_synthesis_context_omits_profile_and_rejects_unknown_citations(sample):
         validate_decision(body)
 
 
+def test_synthesis_uses_team_conclusions_only_when_their_evidence_was_sent(sample):
+    from app.api.research_contracts import AgentCollaboration, AgentMessage
+
+    body, _, _ = sample
+    cite = str(body.evidence[0].id)
+    body.agent_collaboration = AgentCollaboration(
+        mode="autonomous",
+        messages=[
+            AgentMessage(
+                sender="analysis",
+                recipient="supervisor",
+                summary="岗位提及 Python。",
+                evidence_ids=[cite],
+            ),
+            AgentMessage(
+                sender="analysis",
+                recipient="supervisor",
+                summary="过期样本结论",
+                evidence_ids=[str(uuid4())],
+            ),
+        ],
+    )
+    context = json.loads(synthesis_context(body, "比较岗位"))
+    assert context["team_findings"] == [{"summary": "岗位提及 Python。", "evidence_ids": [cite]}]
+
+
 def test_preferences_require_confirmation_instead_of_promoting_a_mismatched_job(sample):
     body, profile, snapshots = sample
     profile.preferred_locations = ["北京"]

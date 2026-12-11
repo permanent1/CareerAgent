@@ -222,6 +222,8 @@ onUnmounted(() => editor.abort())
       <fieldset class="profile-section privacy-options" :disabled="busy || resumeBusy">
         <legend>隐私与匹配设置</legend>
         <label><input v-model="profile.personalized_matching" type="checkbox"> 使用档案进行个性化岗位排序</label>
+        <label><input v-model="profile.collaborative_recommendations" type="checkbox"> 允许共享岗位的收藏与投递交互参与协同推荐</label>
+        <p class="form-help">默认关闭。启用后，仅公开或成员共享岗位的交互参与聚合推荐；私有导入不会参与，不向他人展示你的记录。关闭个性化排序或本项授权后停止参与。</p>
         <label><input v-model="profile.skills_in_matching" type="checkbox"> 允许技能资料用于岗位匹配</label>
         <label><input v-model="profile.allow_external_resume_processing" type="checkbox"> 允许使用第三方 AI 处理必要的脱敏简历片段</label>
         <p>联系方式在本站提取。勾选并保存后，可逐次授权 DeepSeek 提取脱敏的教育、技能和经历片段；此授权可随时撤回。</p>

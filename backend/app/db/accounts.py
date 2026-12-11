@@ -112,6 +112,9 @@ class Profile(Entity, Base):
     experience_summary: Mapped[str | None] = mapped_column(Text)
     skills_in_matching: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
     personalized_matching: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
+    collaborative_recommendations: Mapped[bool] = mapped_column(
+        Boolean, server_default=text("false")
+    )
     work_experience_months: Mapped[int | None]
     resume_field_sources: Mapped[dict[str, str]] = mapped_column(
         JSONB, server_default=text("'{}'::jsonb")

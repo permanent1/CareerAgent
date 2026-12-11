@@ -19,6 +19,8 @@ const route = useRoute()
 const router = useRouter()
 const diagnostic = ref(false)
 const modelAvailable = ref(false)
+const autonomousAvailable = ref(false)
+const webAvailable = ref(false)
 const sampleLimit = ref(20)
 const current = ref<ResearchRun>()
 const runs = ref<ResearchRun[]>([])
@@ -35,6 +37,8 @@ const jobIds = ref<string[]>([])
 const quickId = ref('')
 const includeProfile = ref(false)
 const allowModel = ref(false)
+const allowAgents = ref(false)
+const allowWeb = ref(false)
 const requestedOutput = ref<NonNullable<ResearchRequest['requested_output']>>('career_report')
 const scope = ref<NonNullable<ResearchRequest['scope']>>('all')
 const mode = ref<'deep' | 'quick'>('deep')
@@ -211,6 +215,8 @@ async function load() {
   city.value = ''
   includeProfile.value = false
   allowModel.value = false
+  allowAgents.value = false
+  allowWeb.value = false
   error.value = apiError.value = ''
   pendingKey = undefined
   submitting.value = false
@@ -223,6 +229,8 @@ async function load() {
     if (version !== revision) return
     diagnostic.value = options.runtime_check_enabled
     modelAvailable.value = options.model_planning_enabled ?? false
+    autonomousAvailable.value = options.autonomous_agents_enabled ?? false
+    webAvailable.value = options.web_tools_enabled ?? false
     sampleLimit.value = options.sample_limit ?? 20
     runs.value = result.items
     const linked = typeof route.query.run === 'string' ? route.query.run : ''
@@ -263,6 +271,8 @@ async function submit(options: { check?: boolean; retry?: string } = {}) {
       companies: jobIds.value.length ? [] : companyInput.value, keyword: jobIds.value.length ? null : keyword.value.trim() || null,
       city: jobIds.value.length ? null : city.value.trim() || null, scope: scope.value,
       include_profile: includeProfile.value, allow_external_model: allowModel.value, allow_model_synthesis: allowModel.value, requested_output: requestedOutput.value,
+      allow_agent_reasoning: allowModel.value && allowAgents.value,
+      allow_web_access: allowWeb.value,
     }
     const fingerprint = options.retry ? `retry:${options.retry}` : JSON.stringify(input)
     if (pendingKey?.fingerprint !== fingerprint) pendingKey = { fingerprint, key: crypto.randomUUID() }
@@ -299,6 +309,7 @@ async function cancel() {
 }
 
 watch(() => account.value?.id, () => { void load() }, { immediate: true })
+watch(allowModel, value => { if (!value) allowAgents.value = false })
 onBeforeUnmount(() => { revision++; resultRevision++; close() })
 </script>
 
@@ -335,6 +346,10 @@ onBeforeUnmount(() => { revision++; resultRevision++; close() })
               </div>
               <label class="check"><input v-model="includeProfile" type="checkbox" />结合我的档案，生成个人投递建议与证据缺口</label>
               <label v-if="modelAvailable" class="check"><input v-model="allowModel" type="checkbox" />允许 AI 分析本次问题与岗位原文证据</label>
+              <label v-if="autonomousAvailable" class="check"><input v-model="allowAgents" :disabled="!allowModel" type="checkbox" />允许专业 Agent 自主协作</label>
+              <p v-if="autonomousAvailable" class="form-help">专业 Agent 可将本次问题、岗位原文与证据发送给外部模型，交流分析结论并动态分工；个人档案匹配结果仅在本站处理。</p>
+              <label v-if="webAvailable" class="check"><input v-model="allowWeb" type="checkbox" />允许在线检索公开资料</label>
+              <p v-if="webAvailable" class="form-help">公开检索词与网页 URL 会发送给检索服务；在线资料单独标注来源和获取时间，需核实后使用。</p>
               <p class="form-help">档案在本站参与匹配，简历原文不发送给研究模型。未勾选档案时，只对比岗位；未授权 AI 时，提供本地对照与行动清单。</p>
               <p v-if="!validInput && (jobIds.length > sampleLimit || companyInput.length > 8)" role="alert">单次最多指定 {{ sampleLimit }} 个岗位或 8 家企业。</p>
             </template>

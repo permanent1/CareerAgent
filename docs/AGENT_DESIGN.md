@@ -1,5 +1,7 @@
 # CareerAgent · Agent 系统详细设计
 
+2026-12-11 规范增补：[自主团队设计](superpowers/specs/2026-12-11-autonomous-agents-mcp-recommendation-design.md)覆盖本次 FR-08/09/18/23 的增强执行路径，既有本地流程保留兼容。`allow_external_model` 仍只授权规划；另有 `allow_agent_reasoning` 才允许专业 Agent 读取本次岗位证据并调用外部模型。各角色独立原生工具循环，Supervisor 动态分配有界任务，团队消息只存结论摘要和真实引用。个人匹配工具结果不回传模型。`allow_web_access` 独立控制 MCP Search/Fetch；网页为不可信输入，不得改变权限和预算。默认团队最多 4 轮、每次专业 Agent 最多 3 步，继续受全局运行/工具/费用限制。已记录但无可恢复响应的模型调用不自动重发计费，回退本地并记录限制。
+
 > **Agent Design Specification**  
 > 状态：实施规范｜更新：2026-10-29  
 > 规范路径：`docs/AGENT_DESIGN.md`  

@@ -1,5 +1,7 @@
 # CareerAgent · 数据库与持久化模型设计
 
+2026-12-11 增量（FR-05/07/08/09/18/23）：`0013` 迁移为 Profile 增加 `collaborative_recommendations boolean NOT NULL DEFAULT false` 与交互查询索引。协同推荐复用 saved_jobs/applications，不新增浏览追踪或跨用户持久模型；仅活跃、已授权用户与允许共享的岗位参与，请求内计算，撤回授权或删除后下一请求即停止参与。团队消息、模型/工具结果和在线材料复用本人 `research_tasks.result_summary` 与报告 JSON；在线来源带 URL、获取时间、内容哈希和截断摘录，与既有岗位 snapshot/evidence 分开。导出、删除和访问继续沿用 run/user 归属，不写公开日志。详细约束见[批准设计](superpowers/specs/2026-12-11-autonomous-agents-mcp-recommendation-design.md)。
+
 > **Data Schema Specification**  
 > 状态：实施规范｜更新：2026-10-29  
 > 规范路径：`docs/DATA_SCHEMA.md`  

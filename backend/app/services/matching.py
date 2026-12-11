@@ -249,11 +249,7 @@ def history(db: Session, owner: UUID, job_id: UUID) -> list[MatchResult]:
     return [MatchResult.model_validate(result) for result in matches]
 
 
-def ranking(db: Session, owner: UUID):
-    profile = accounts.get_profile(db, owner)
-    if profile is None or not profile.personalized_matching:
-        return ()
-    evidence = skill_proofs(db, profile)
+def ranking_hard_conflict(profile: Profile):
     pairs = [
         (Job.degree_requirement, DEGREE_RANK.get(profile.education_level), "degree_requirement"),
         (Job.graduation_year, profile.graduation_year, "graduation_year"),
@@ -269,6 +265,7 @@ def ranking(db: Session, owner: UUID):
             .where(
                 JobEvidence.snapshot_id == Job.current_snapshot_id,
                 JobEvidence.field_name == field,
+                JobEvidence.review_status != "rejected",
                 ~JobEvidence.source_excerpt.op("~*")(OPTIONAL),
             )
             .correlate(Job)
@@ -295,32 +292,4 @@ def ranking(db: Session, owner: UUID):
                 .exists()
             )
         conflicts.append(and_(explicit, incompatible))
-    boosts = [
-        case(
-            (Job.skills.contains([entry.skill_name]), EVIDENCE_WEIGHT[entry.evidence_type]), else_=0
-        )
-        for entry in evidence.values()
-    ]
-    boosts.extend(
-        case((Job.skills.contains([name]), 1), else_=0)
-        for name in experience_skill_proofs(profile)
-        if canonical_skill(name)[0] not in evidence
-    )
-    if profile.preferred_locations:
-        matches = [
-            jobs.literal_contains(Job.location_text, city) for city in profile.preferred_locations
-        ]
-        boosts.append(case((or_(*matches), 2), else_=0))
-    if profile.target_categories:
-        matches = [
-            or_(
-                jobs.literal_contains(Job.job_category, category),
-                jobs.literal_contains(Job.title, category),
-            )
-            for category in profile.target_categories
-        ]
-        boosts.append(case((or_(*matches), 1), else_=0))
-    ordered = [case((or_(*conflicts), 1), else_=0).asc()] if conflicts else []
-    if boosts:
-        ordered.append(sum(boosts).desc())
-    return tuple(ordered)
+    return case((or_(*conflicts), 1), else_=0) if conflicts else None

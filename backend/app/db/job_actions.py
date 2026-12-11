@@ -20,6 +20,7 @@ from app.db.engine import Base
 
 class SavedJob(Base):
     __tablename__ = "saved_jobs"
+    __table_args__ = (Index("ix_saved_jobs_collaborative_job", "job_id", "created_at"),)
     user_id: Mapped[UUID] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
     )
@@ -40,6 +41,12 @@ class Application(Base):
             postgresql_where=text("job_id IS NOT NULL"),
         ),
         Index("ix_applications_owner", "user_id", "is_archived", "updated_at"),
+        Index(
+            "ix_applications_collaborative_job",
+            "job_id",
+            "user_id",
+            postgresql_where=text("job_id IS NOT NULL AND NOT is_archived"),
+        ),
         CheckConstraint(
             "stage IN ('preparing','submitted','assessment','interview','offer',"
             "'rejected','withdrawn','closed')",

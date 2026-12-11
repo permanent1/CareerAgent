@@ -473,10 +473,20 @@ def synthesis_context(body: ReportBody, question: str) -> str:
         budget += size
     question = re.sub(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}", "[邮箱已省略]", question)
     question = re.sub(r"(?<!\d)1[3-9]\d{9}(?!\d)", "[电话已省略]", question)
+    sent_ids = {e["id"] for job in selected for e in job["evidence"]}
+    team_findings = [
+        {"summary": note.summary[:500], "evidence_ids": note.evidence_ids}
+        for note in body.agent_collaboration.messages
+        if body.agent_collaboration.mode == "autonomous"
+        and note.recipient == "supervisor"
+        and note.evidence_ids
+        and set(note.evidence_ids) <= sent_ids
+    ][:4]
     return json.dumps(
         {
             "question": question[:1600],
             "jobs": selected,
+            "team_findings": team_findings,
             "scope_note": "仅为所选JD样本；未提供个人档案，不得断言用户具备或缺少某项能力",
         },
         ensure_ascii=False,
