@@ -41,10 +41,8 @@ from app.repositories import jobs as repo
 from app.repositories.job_retrieval import ranked_jobs
 from app.services.account_data import require_active_owner
 from app.services.accounts import require_rate_limit
+from app.services.job_recommender import explanation, scored_jobs
 from app.services.job_records import save_job_record
-from app.services.matching import ranking
-from app.services.recommendations import context as recommendation_context
-from app.services.recommendations import recommendation_score
 
 
 def _summary(
@@ -110,7 +108,10 @@ def find_jobs(db: Session, settings: Settings, owner: UUID | None, query: JobQue
     use_profile = query.sort == "match" or (
         query.view == "recommended" and query.sort == "relevance" and not query.q
     )
-    order = ranking(db, owner) if use_profile and owner else ()
+    scoring = scored_jobs(db, owner, statement, now)
+    statement = scoring.statement
+    order = scoring.order if use_profile else ()
+    projections = {}
     items, total, semantic = ranked_jobs(
         db,
         statement,
@@ -120,6 +121,7 @@ def find_jobs(db: Session, settings: Settings, owner: UUID | None, query: JobQue
         page_size=query.page_size,
         embedder=embedder,
         rank_order=order,
+        projected_rows=projections,
     )
     source_ids = {job.source_id for job in items if job.source_id}
     sources = dict(
@@ -128,16 +130,10 @@ def find_jobs(db: Session, settings: Settings, owner: UUID | None, query: JobQue
         .all()
     )
     saved_ids = repo.saved_job_ids(db, owner, [job.id for job in items])
-    skills, peers = recommendation_context(db, owner)
     summaries = []
     for job in items:
         summary = _summary(job, sources.get(job.source_id), now, saved=job.id in saved_ids)
-        summary.recommendation = recommendation_score(
-            job,
-            summary.verification_status,
-            skills,
-            peers.get((job.salary_currency, job.salary_period), []),
-        )
+        summary.recommendation = explanation(projections[job.id])
         summaries.append(summary)
     return JobPage(
         items=summaries,
@@ -145,7 +141,7 @@ def find_jobs(db: Session, settings: Settings, owner: UUID | None, query: JobQue
         page=query.page,
         page_size=query.page_size,
         semantic_status=semantic,
-        personalized=bool(order),
+        personalized=bool(order) and scoring.personalized,
         company_facets=repo.campus_company_counts(db, owner, query.scope),
     )
 
@@ -202,13 +198,8 @@ def job_detail(db: Session, job_id: UUID, owner: UUID | None) -> JobDetail:
     summary = _summary(
         job, source_name, datetime.now(UTC), saved=job.id in repo.saved_job_ids(db, owner, [job.id])
     )
-    skills, peers = recommendation_context(db, owner)
-    summary.recommendation = recommendation_score(
-        job,
-        summary.verification_status,
-        skills,
-        peers.get((job.salary_currency, job.salary_period), []),
-    )
+    scoring = scored_jobs(db, owner, select(Job).where(Job.id == job.id), datetime.now(UTC))
+    summary.recommendation = explanation(db.execute(scoring.statement).first()._mapping)
     return JobDetail(
         **summary.model_dump(),
         **_snapshot_content(snapshot),

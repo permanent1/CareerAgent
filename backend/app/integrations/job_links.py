@@ -1,6 +1,7 @@
 import json
 import socket
 import ssl
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from html.parser import HTMLParser
@@ -16,6 +17,7 @@ from app.domain.accounts import AccountError
 from app.domain.jobs import JobRecord, html_job_text, parse_job, safe_display_url
 
 MAX_LINK_BYTES = 768 * 1024
+DOWNLOAD_TIMEOUT_SECONDS = 10
 JD_MAX_CHARS = 60_000
 NAT64_PREFIXES = (IPv6Network("64:ff9b::/96"), IPv6Network("64:ff9b:1::/48"))
 PROXY_DNS_RANGE = IPv4Network("198.18.0.0/15")
@@ -28,13 +30,27 @@ class LinkedJob:
     mime: str
 
 
+@dataclass(frozen=True, slots=True)
+class PublicPage:
+    raw: bytes
+    mime: str
+    charset: str | None
+    url: str
+
+    def text(self) -> str:
+        try:
+            return self.raw.decode(self.charset or "utf-8-sig", errors="replace")
+        except LookupError:
+            return self.raw.decode("utf-8-sig", errors="replace")
+
+
 def _unavailable() -> AccountError:
     return AccountError(
         422, "JOB_LINK_UNAVAILABLE", "无法从链接读取职位信息。请粘贴 JD 文本后重新导入。"
     )
 
 
-def _global_address(ip: IPv4Address | IPv6Address) -> bool:
+def is_global_address(ip: IPv4Address | IPv6Address) -> bool:
     if isinstance(ip, IPv6Address) and (
         ip.ipv4_mapped
         or ip.sixtofour
@@ -76,7 +92,7 @@ def _pinned_address(host: str) -> str:
             ]
         except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
             raise _unavailable() from exc
-    if not addresses or any(not _global_address(address) for address in addresses):
+    if not addresses or any(not is_global_address(address) for address in addresses):
         raise _unavailable()
     # Use IPv4 when present, since IPv6 is unavailable in some deployments.
     return str(next((address for address in addresses if address.version == 4), addresses[0]))
@@ -103,9 +119,17 @@ def _interrupt(connection: socket.socket) -> None:
         pass
 
 
-def _download(url: str, *, probe: bool = False) -> tuple[bytes, str, str | None]:
-    deadline = monotonic() + 10
+def download_public_page(
+    url: str,
+    *,
+    normalize_url: Callable[[str], str | None] = safe_display_url,
+    probe: bool = False,
+) -> PublicPage:
+    deadline = monotonic() + DOWNLOAD_TIMEOUT_SECONDS
     for _ in range(3):
+        url = normalize_url(url)
+        if not url:
+            raise _unavailable()
         parts = urlsplit(url)
         if parts.scheme != "https" or parts.port not in {None, 443} or not parts.hostname:
             raise _unavailable()
@@ -133,16 +157,14 @@ def _download(url: str, *, probe: bool = False) -> tuple[bytes, str, str | None]
                 )
                 with connection.getresponse() as response:
                     if response.status in {301, 302, 303, 307, 308}:
-                        next_url = safe_display_url(
-                            urljoin(url, response.getheader("Location", ""))
-                        )
+                        next_url = normalize_url(urljoin(url, response.getheader("Location", "")))
                         if not next_url or next_url == url:
                             raise _unavailable()
                         url = next_url
                         continue
                     mime = response.headers.get_content_type()
                     if probe and 200 <= response.status < 300:
-                        return b"", mime, response.headers.get_content_charset()
+                        return PublicPage(b"", mime, response.headers.get_content_charset(), url)
                     if (
                         response.status != 200
                         or mime not in {"text/html", "text/plain", "application/ld+json"}
@@ -160,12 +182,17 @@ def _download(url: str, *, probe: bool = False) -> tuple[bytes, str, str | None]
                     raw = response.read(MAX_LINK_BYTES + 1)
                     if not raw or len(raw) > MAX_LINK_BYTES or monotonic() > deadline:
                         raise _unavailable()
-                    return raw, mime, response.headers.get_content_charset()
+                    return PublicPage(raw, mime, response.headers.get_content_charset(), url)
             finally:
                 timer.cancel()
         finally:
             connection.close()
     raise _unavailable()
+
+
+def _download(url: str, *, probe: bool = False) -> tuple[bytes, str, str | None]:
+    page = download_public_page(url, probe=probe)
+    return page.raw, page.mime, page.charset
 
 
 class _JobData(HTMLParser):

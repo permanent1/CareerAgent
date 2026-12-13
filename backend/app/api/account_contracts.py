@@ -166,6 +166,7 @@ class ProfileFields(ResumeFields):
     experience_summary: LongText | None = None
     skills_in_matching: bool = True
     personalized_matching: bool = True
+    collaborative_recommendations: bool = False
     work_experience_months: Annotated[int, Field(ge=0, le=720)] | None = None
     allow_external_resume_processing: bool = False
 

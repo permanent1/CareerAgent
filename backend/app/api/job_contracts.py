@@ -49,6 +49,9 @@ class RecommendationScore(BaseModel):
     available_weight: int
     version: str = "recommendation-v1"
     dimensions: list[RecommendationDimension]
+    mode: Literal["hybrid", "itemcf", "content", "quality"] = "quality"
+    collaborative_available: bool = False
+    reasons: list[str] = Field(default_factory=list)
 
 
 class JobSummary(BaseModel):

@@ -1,12 +1,13 @@
 import asyncio
 import json
 import re
+from collections.abc import Callable
 from datetime import UTC, datetime
 from urllib.parse import urlsplit
 from uuid import UUID
 
 import httpx
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import Settings
@@ -16,6 +17,43 @@ from app.services import model_budget
 from app.services.research import Claim
 
 MAX_RESPONSE_BYTES = 1_048_576
+
+
+class ModelToolCall(BaseModel):
+    id: str = Field(pattern=r"^[A-Za-z0-9_.:-]{1,128}$")
+    name: str = Field(pattern=r"^[a-z][a-z0-9_]{0,47}$")
+    arguments: dict
+
+    def wire(self) -> dict:
+        return {
+            "id": self.id,
+            "type": "function",
+            "function": {
+                "name": self.name,
+                "arguments": json.dumps(self.arguments, ensure_ascii=False),
+            },
+        }
+
+
+class ToolTurn(BaseModel):
+    calls: list[ModelToolCall] = Field(min_length=1, max_length=4)
+
+
+def parse_tool_turn(message: dict) -> ToolTurn:
+    raw = message["tool_calls"]
+    if not isinstance(raw, list) or not 1 <= len(raw) <= 4:
+        raise ValueError("Invalid number of tool calls")
+    calls = []
+    for item in raw:
+        fn = item["function"]
+        if item["type"] != "function" or len(fn["arguments"]) > 4096:
+            raise ValueError("Invalid function call")
+        calls.append(
+            ModelToolCall(id=item["id"], name=fn["name"], arguments=json.loads(fn["arguments"]))
+        )
+    if len({call.id for call in calls}) != len(calls):
+        raise ValueError("Duplicate tool call id")
+    return ToolTurn(calls=calls)
 
 
 def structured_body(
@@ -69,6 +107,57 @@ class ModelGateway:
         max_output_tokens: int = 512,
         timeout_seconds: float | None = None,
     ) -> T:
+        body = structured_body(self.settings, system, context, output, max_output_tokens)
+        return await self._complete(
+            claim,
+            task_id,
+            call_id,
+            body,
+            lambda msg: output.model_validate_json(msg["content"], strict=True),
+            max_output_tokens,
+            timeout_seconds,
+        )
+
+    async def tool_turn(
+        self,
+        claim: Claim,
+        task_id: str,
+        call_id: str,
+        *,
+        messages: list[dict],
+        tools: list[dict],
+        max_output_tokens: int = 480,
+    ) -> ToolTurn:
+        deepseek = urlsplit(self.settings.llm_api_base_url or "").hostname == "api.deepseek.com"
+        payload = {
+            "model": self.settings.llm_model_id,
+            "messages": messages,
+            "tools": tools,
+            "tool_choice": "required",
+            "max_tokens" if deepseek else "max_completion_tokens": max_output_tokens,
+        }
+        if deepseek:
+            payload["thinking"] = {"type": "disabled"}
+        return await self._complete(
+            claim,
+            task_id,
+            call_id,
+            json.dumps(payload, ensure_ascii=False).encode(),
+            parse_tool_turn,
+            max_output_tokens,
+            None,
+        )
+
+    async def _complete[T: BaseModel](
+        self,
+        claim: Claim,
+        task_id: str,
+        call_id: str,
+        body: bytes,
+        parse: Callable[[dict], T],
+        max_output_tokens: int,
+        timeout_seconds: float | None,
+    ) -> T:
         settings = self.settings
         if not settings.llm_api_base_url or not settings.llm_model_id:
             raise ModelFailure("MODEL_NOT_CONFIGURED")
@@ -79,7 +168,6 @@ class ModelGateway:
         if timeout_seconds is not None and not 1 <= timeout_seconds <= 120:
             raise ValueError("Invalid model timeout bound.")
 
-        body = structured_body(settings, system, context, output, max_output_tokens)
         prompt_limit = len(body) + 256
         code = "MODEL_RETRY_LIMIT"
         for attempt in range(1, settings.llm_max_attempts + 1):
@@ -104,7 +192,7 @@ class ModelGateway:
                 record_exception=False,
                 set_status_on_exception=False,
             ):
-                result, code = await self._attempt(claim, identifier, body, output, timeout_seconds)
+                result, code = await self._attempt(claim, identifier, body, parse, timeout_seconds)
             if result is not None:
                 return result
             if attempt < settings.llm_max_attempts:
@@ -132,7 +220,7 @@ class ModelGateway:
         claim: Claim,
         identifier: UUID,
         body: bytes,
-        output: type[T],
+        parse: Callable[[dict], T],
         timeout_seconds: float | None = None,
     ) -> tuple[T | None, str]:
         settings = self.settings
@@ -181,8 +269,8 @@ class ModelGateway:
             if message.get("refusal"):
                 await self._settle(identifier, "refused", counts, provider_id)
                 raise ModelFailure("MODEL_REFUSED")
-            result = output.model_validate_json(message["content"], strict=True)
-        except (AttributeError, IndexError, KeyError, TypeError, ValidationError):
+            result = parse(message)
+        except (AttributeError, IndexError, KeyError, TypeError, ValueError):
             await self._settle(identifier, "invalid_output", counts, provider_id)
             return None, "MODEL_INVALID_OUTPUT"
         await self._settle(identifier, "completed", counts, provider_id)

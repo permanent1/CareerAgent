@@ -6,6 +6,7 @@ defineProps<{ value?: components['schemas']['RecommendationScore'] | null }>()
   <section v-if="value" class="recommendation-panel" aria-label="推荐指数评估">
     <header><div><p class="eyebrow">RECOMMENDATION · 可解释评估</p><h3>综合推荐指数</h3></div>
       <strong>{{ value.score ?? '—' }}<small> / 100</small></strong></header>
+    <p v-if="value.version === 'itemcf-hybrid-v1'" class="recommendation-note">{{ { hybrid: '内容与 ItemCF 混合推荐', itemcf: 'ItemCF 协同推荐', content: '内容与偏好推荐', quality: '来源与时效推荐' }[value.mode ?? 'quality'] }} · {{ value.version }}</p>
     <div class="recommendation-dimensions">
       <div v-for="dimension in value.dimensions" :key="dimension.key" class="recommendation-dimension">
         <div><span>{{ dimension.label }}</span><b>{{ dimension.score ?? '待补充' }}<small v-if="dimension.score != null"> 分</small></b></div>
@@ -14,6 +15,7 @@ defineProps<{ value?: components['schemas']['RecommendationScore'] | null }>()
       </div>
     </div>
     <p class="recommendation-note">已知维度权重覆盖 {{ value.available_weight }}%；仅用有依据的维度加权，不是录用概率。薪资不跨币种或计薪周期比较。</p>
+    <p v-for="reason in value.reasons" :key="reason" class="recommendation-note">{{ reason }}</p>
   </section>
 </template>
 <style scoped>

@@ -1,5 +1,29 @@
 # 部署、回滚与恢复
 
+## 2026-12-11 自主 Agent / MCP / ItemCF 增强
+
+本轮代码需安装更新后的锁定依赖并执行 `uv run --locked alembic upgrade head`。新增 `0013` 迁移，协同推荐授权默认关闭，原账号不自动贡献行为。未配置模型/MCP 时继续使用本地研究和内容/质量推荐。本次改动没有自动部署到服务器。
+
+研究 Worker 继续使用既有 `LLM_*`、Token 和费用预算；新增 `RESEARCH_TEAM_MAX_ROUNDS=4`、`RESEARCH_AGENT_MAX_STEPS=3`。自主协作需要用户本次同时勾选 AI 与自主 Agent 授权；在线工具还需单独在线授权。不要提高步数后忽略运行超时与费用限制。
+
+本机启动只读 MCP Web Server：
+
+```powershell
+cd backend
+uv sync --locked
+uv run --locked python -m app.mcp_web_server
+```
+
+运维环境设置 `MCP_WEB_URL=http://127.0.0.1:8010/mcp`，重启 API 与 Research Worker。Server 默认监听回环；远程服务使用可信 HTTPS 端点。`MCP_WEB_TOKEN` 在客户端和服务端相同，通过 Bearer 头传输，不放入 URL。Brave Search 需要服务端 `WEB_SEARCH_API_KEY`，Web Fetch 不需要该 Key。未配置搜索 Key 时 Search 明确不可用；不生成假搜索结果。
+
+Compose 可选：配置 `MCP_WEB_URL=http://mcp-web:8010/mcp` 和非空随机 `MCP_WEB_TOKEN` 后执行 `docker compose --profile online-research up -d --build`。`mcp-web` 服务仅容器网络可见，不发布宿主端口；非回环监听必须有 Token。Web Server 仅提供公开网络检索/抓取，不需要数据库、Redis 或对象存储凭据。不要向它传递完整应用环境中的所有密钥。
+
+systemd 安装新增 `infra/server/careeragent-mcp-web.service`，使用专用受保护的 `/etc/careeragent/mcp-web.env`，仅配置 MCP 监听、Token 和搜索 Key。服务器回环访问无需向 Nginx 新增公网路由。部署前在隔离环境验收实际模型工具调用、真实搜索配额、Fetch 出口网络、取消/预算和 MCP 故障回退；单元测试与本地协议联调不代表这些外部服务已经验收。
+
+回滚应用前先评估数据库兼容：旧版可忽略新增授权列；若确需回滚 `0013`，先停止写入并确认只删除新增授权字段/索引。不要回滚或删除现有收藏、投递、报告和岗位数据。外部工具故障也可先清空 MCP_WEB_URL 并重启 API/Worker，保留本地研究。
+
+推荐离线评估（只读）：`uv run --locked python -m app.evaluate_recommendations --cutoff 2026-12-01T00:00:00+00:00 --k 10 --max-users 1000`。该命令基于截止时间前的交互计算 ItemCF，用之后的正反馈计算 Recall@K / NDCG@K，输出仅含聚合指标，不输出用户或投递记录。缺少可评估的授权历史时返回 `unavailable`，不会造出提升率。评估受当前可见性、授权与已删除交互影响，不能替代上线 A/B 实验。
+
 当前已按用户授权部署到现有服务器的 `/careeragent/` 子路径，运行配置及维护记录见 [服务器部署说明](SERVER_DEPLOYMENT.md)。以下保留通用部署、备份与恢复步骤。
 
 ## 部署前

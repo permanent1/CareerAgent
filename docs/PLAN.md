@@ -1,5 +1,7 @@
 # CareerAgent 分阶段开发计划
 
+2026-12-11 已批准增强：自主多 Agent、MCP 在线工具、ItemCF 混合推荐，覆盖 FR-05/07/08/09/18/23。详见[设计](superpowers/specs/2026-12-11-autonomous-agents-mcp-recommendation-design.md)与[实施计划](superpowers/plans/2026-12-11-autonomous-agents-mcp-recommendation.md)。本轮不授权提交、推送或部署；实际验证结果记录在 ACCEPTANCE 本次增补中。
+
 > 更新日期 2026-11-30  
 > 阶段 01 至 10 的本机实现与验证见各阶段。真实招聘源、目标服务及完整容器部署待联调。  
 > 界面参考 [CareerAgent 前端原型](../ui-reference/careeragent.html) 与 [原型交互用例](../ui-reference/tests/preview.test.cjs)。

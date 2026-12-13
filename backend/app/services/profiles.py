@@ -36,6 +36,7 @@ def profile_values(profile: Profile, consent: ConsentRecord | None) -> dict[str,
         "experience_summary": profile.experience_summary,
         "skills_in_matching": profile.skills_in_matching,
         "personalized_matching": profile.personalized_matching,
+        "collaborative_recommendations": profile.collaborative_recommendations,
         "work_experience_months": profile.work_experience_months,
         "allow_external_resume_processing": bool(
             consent

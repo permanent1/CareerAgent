@@ -176,9 +176,10 @@ async def _execute_claim(
         RESEARCH_WORKFLOW: RESEARCH_GRAPH_VERSION,
         RESUME_WORKFLOW: RESUME_GRAPH_VERSION,
     }
-    legacy_research = (
-        claim.workflow == RESEARCH_WORKFLOW and claim.graph_version == "career-research-v1"
-    )
+    legacy_research = claim.workflow == RESEARCH_WORKFLOW and claim.graph_version in {
+        "career-research-v1",
+        "career-research-v2",
+    }
     if supported.get(claim.workflow) != claim.graph_version and not legacy_research:
         await finish("failed", "WORKFLOW_VERSION_UNAVAILABLE")
         return

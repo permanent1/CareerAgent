@@ -60,6 +60,14 @@ class Settings(BaseSettings):
     research_max_tool_calls: int = Field(default=18, ge=1, le=60)
     research_task_parallelism: int = Field(default=2, ge=1, le=6)
     research_max_replans: int = Field(default=1, ge=0, le=2)
+    research_team_max_rounds: int = Field(default=4, ge=1, le=8)
+    research_agent_max_steps: int = Field(default=3, ge=1, le=8)
+    mcp_web_url: str | None = None
+    mcp_web_token: SecretStr | None = None
+    mcp_web_timeout_seconds: float = Field(default=15, ge=1, le=60)
+    mcp_web_host: str = "127.0.0.1"
+    mcp_web_port: int = Field(default=8010, ge=1, le=65535)
+    web_search_api_key: SecretStr | None = None
     research_max_cost_usd: Decimal = Field(default=Decimal("0.20"), gt=0, le=100)
     learning_tutor_external_enabled: bool = False
     job_feed_file: str | None = None
@@ -125,6 +133,20 @@ class Settings(BaseSettings):
             )
         if self.llm_api_base_url:
             self.validate_model_settings()
+        if self.mcp_web_url:
+            endpoint = urlsplit(self.mcp_web_url)
+            internal = endpoint.hostname in {"localhost", "127.0.0.1", "::1", "mcp-web"}
+            if (
+                not endpoint.hostname
+                or endpoint.username is not None
+                or endpoint.password is not None
+                or endpoint.query
+                or endpoint.fragment
+                or "\\" in self.mcp_web_url
+                or endpoint.port == 0
+                or (endpoint.scheme != "https" and not (internal and endpoint.scheme == "http"))
+            ):
+                raise ValueError("MCP_WEB_URL must be a trusted HTTPS or internal MCP endpoint")
         return self
 
     def validate_model_settings(self) -> None:

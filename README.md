@@ -2,6 +2,8 @@
 
 面向计算机求职者的岗位情报、AI 求职研究和学习工作台。当前已实现邮箱账户、国内岗位广场、简历确认、可解释匹配、带快照引用的求职研究、岗位学习、投递、订阅和运营后台。详见 [分阶段开发计划](docs/PLAN.md)。
 
+新增自主研究与推荐增强：Supervisor 调度独立专业 Agent，使用原生工具调用与有来源的消息交流；通过 MCP 接入 Web Search/Fetch；推荐采用 ItemCF 与内容/质量混合算法并处理冷启动。自主推理、在线访问和协同数据贡献均有独立授权。模型和在线服务需配置后才能使用，参见[运行配置](docs/DEPLOYMENT.md#2026-12-11-自主-agent--mcp--itemcf-增强)与[设计](docs/superpowers/specs/2026-12-11-autonomous-agents-mcp-recommendation-design.md)。
+
 ## 使用 Docker Compose 启动
 
 需要 Docker Engine 和 Docker Compose v2 或以上版本。第一次启动会拉取基础镜像并安装锁定的依赖。

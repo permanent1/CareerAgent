@@ -1,5 +1,7 @@
 # CareerAgent · AI 驱动的计算机求职与岗位学习平台
 
+2026-12-11 需求增强（FR-05/07/08/09/18/23）：采用用户批准的[自主 Agent、MCP 与推荐设计](superpowers/specs/2026-12-11-autonomous-agents-mcp-recommendation-design.md)。复杂研究可单次授权 Supervisor 与专业 Agent 独立决策、交流摘要并动态分工；MCP Search/Fetch 另需在线访问授权。岗位广场增加 ItemCF 协同过滤与内容/质量混合排序；共享交互贡献默认关闭，冷启动不制造行为。此次将 FR-23 的受控 MCP 在线只读工具纳入交付，其他外部动作仍保留原优先级。验收以当前实现与 ACCEPTANCE 增补为准。
+
 > **产品需求文档（PRD）**  
 > 状态：**正式产品需求基线**｜更新：**2026-10-28**  
 > 规范路径：`docs/PRD.md`｜配套架构：[`ARCHITECTURE.md`](./ARCHITECTURE.md)  

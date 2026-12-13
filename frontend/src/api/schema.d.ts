@@ -1408,6 +1408,35 @@ export interface components {
              */
             status: "accepted" | "verified" | "password_reset" | "signed_out" | "registered";
         };
+        /** AgentCollaboration */
+        AgentCollaboration: {
+            /**
+             * Mode
+             * @default local
+             * @enum {string}
+             */
+            mode: "local" | "autonomous" | "fallback";
+            /** Messages */
+            messages?: components["schemas"]["AgentMessage"][];
+            /**
+             * Rounds
+             * @default 0
+             */
+            rounds: number;
+            /** Limitations */
+            limitations?: string[];
+        };
+        /** AgentMessage */
+        AgentMessage: {
+            /** Sender */
+            sender: string;
+            /** Recipient */
+            recipient: string;
+            /** Summary */
+            summary: string;
+            /** Evidence Ids */
+            evidence_ids?: string[];
+        };
         /** Answer */
         Answer: {
             /** Question Version */
@@ -2802,6 +2831,11 @@ export interface components {
              * @default true
              */
             personalized_matching: boolean;
+            /**
+             * Collaborative Recommendations
+             * @default false
+             */
+            collaborative_recommendations: boolean;
             /** Work Experience Months */
             work_experience_months?: number | null;
             /**
@@ -2946,6 +2980,19 @@ export interface components {
             version: string;
             /** Dimensions */
             dimensions: components["schemas"]["RecommendationDimension"][];
+            /**
+             * Mode
+             * @default quality
+             * @enum {string}
+             */
+            mode: "hybrid" | "itemcf" | "content" | "quality";
+            /**
+             * Collaborative Available
+             * @default false
+             */
+            collaborative_available: boolean;
+            /** Reasons */
+            reasons?: string[];
         };
         /** @enum {string} */
         Recruitment: "internship" | "campus" | "experienced" | "other";
@@ -3085,6 +3132,9 @@ export interface components {
             /** Profile Version */
             profile_version?: number | null;
             decision?: components["schemas"]["CareerDecision"] | null;
+            agent_collaboration?: components["schemas"]["AgentCollaboration"];
+            /** Web Sources */
+            web_sources?: components["schemas"]["WebResearchSource"][];
             /**
              * Id
              * Format: uuid
@@ -3149,6 +3199,16 @@ export interface components {
              * @default false
              */
             allow_model_synthesis: boolean;
+            /**
+             * Allow Agent Reasoning
+             * @default false
+             */
+            allow_agent_reasoning: boolean;
+            /**
+             * Allow Web Access
+             * @default false
+             */
+            allow_web_access: boolean;
             /**
              * Requested Output
              * @default career_report
@@ -3227,6 +3287,16 @@ export interface components {
              * @default false
              */
             model_planning_enabled: boolean;
+            /**
+             * Autonomous Agents Enabled
+             * @default false
+             */
+            autonomous_agents_enabled: boolean;
+            /**
+             * Web Tools Enabled
+             * @default false
+             */
+            web_tools_enabled: boolean;
             /**
              * Sample Limit
              * @default 20
@@ -4272,6 +4342,24 @@ export interface components {
             username: string;
             password: components["schemas"]["Password"];
             registration_token: components["schemas"]["Token"];
+        };
+        /** WebResearchSource */
+        WebResearchSource: {
+            /** Id */
+            id: string;
+            /** Url */
+            url: string;
+            /** Title */
+            title: string;
+            /** Excerpt */
+            excerpt: string;
+            /**
+             * Fetched At
+             * Format: date-time
+             */
+            fetched_at: string;
+            /** Content Hash */
+            content_hash: string;
         };
         app__api__admin_contracts__Note: string;
         app__api__admin_contracts__Short: string;

@@ -51,6 +51,11 @@ def options(request: Request) -> ResponseEnvelope[ResearchRuntimeOptions]:
         ResearchRuntimeOptions(
             runtime_check_enabled=request.app.state.settings.research_runtime_check_enabled,
             model_planning_enabled=bool(request.app.state.settings.llm_api_base_url),
+            autonomous_agents_enabled=bool(
+                request.app.state.settings.llm_api_base_url
+                and request.app.state.settings.llm_model_id
+            ),
+            web_tools_enabled=bool(request.app.state.settings.mcp_web_url),
             sample_limit=request.app.state.settings.research_max_sample,
         ),
     )

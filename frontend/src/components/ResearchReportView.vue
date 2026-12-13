@@ -50,6 +50,33 @@ function companyFor(id: string) { return samples.value.find(row => row.job_id ==
 
     <ResearchDecisionView v-if="report?.decision" :report="report" :decision="report.decision" />
 
+    <section v-if="report?.agent_collaboration" aria-label="Agent 协作记录">
+      <h3>研究执行方式 · {{ { local: '本地研究', autonomous: '自主 Agent 协作', fallback: '已回退本地研究' }[report.agent_collaboration.mode] }}</h3>
+      <p v-if="report.agent_collaboration.rounds">已完成 {{ report.agent_collaboration.rounds }} 轮团队调度。以下展示结论交流摘要。</p>
+      <details v-if="report.agent_collaboration.messages?.length">
+        <summary>查看 Agent 交流（{{ report.agent_collaboration.messages?.length }} 条）</summary>
+        <ul class="citation-list">
+          <li v-for="(item, index) in report.agent_collaboration.messages" :key="index">
+            <strong>{{ item.sender }} → {{ item.recipient }}</strong>
+            <p>{{ item.summary }}</p>
+            <span v-if="item.evidence_ids?.length">引用：{{ item.evidence_ids.join('、') }}</span>
+          </li>
+        </ul>
+      </details>
+      <p v-for="(note, index) in report.agent_collaboration.limitations" :key="index">{{ note }}</p>
+    </section>
+
+    <section v-if="report?.web_sources?.length" aria-label="在线参考资料">
+      <h3>在线参考资料</h3>
+      <p>以下是本次检索或抓取的外部材料，招聘状态与要求请结合原始岗位证据核实。</p>
+      <details v-for="item in report.web_sources" :key="item.id" class="evidence-disclosure">
+        <summary>{{ item.title || item.url }}</summary>
+        <p><a v-if="httpLink(item.url)" :href="httpLink(item.url)" target="_blank" rel="noopener noreferrer">查看来源 ↗</a> · 获取于 {{ formatJobDate(item.fetched_at, true) }}</p>
+        <blockquote>{{ item.excerpt }}</blockquote>
+        <small>引用 {{ item.id }}</small>
+      </details>
+    </section>
+
     <section v-if="report" aria-label="样本范围">
       <h3>样本范围</h3>
       <div class="report-meta">
@@ -143,7 +170,7 @@ function companyFor(id: string) { return samples.value.find(row => row.job_id ==
 .report { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; }
 .report h2, .report h3 { font-weight: 600; color: var(--ink); }
 .report h3 { margin-bottom: 7px; }
-.report-summary, .report section { border: 1px solid var(--border); border-radius: 4px; padding: 13px 14px; }
+.report-summary, .report section { border: 1px solid var(--border); border-radius: 4px; padding: 13px 14px; min-width: 0; overflow-wrap: anywhere; }
 .report-summary p { margin-top: 6px; overflow-wrap: anywhere; }
 .report-meta { display: flex; flex-wrap: wrap; gap: 8px 14px; color: var(--secondary); font-size: 12px; margin-top: 4px; }
 .skill-row { display: grid; grid-template-columns: minmax(80px, 1fr) minmax(55px, 2fr) minmax(100px, 1fr); gap: 10px; align-items: center; padding: 5px 0; }
